@@ -1,5 +1,7 @@
 # Capswitch Core
 
+[English](README.md) · [日本語](README_ja.md) · [Deutsch](README_de.md) · [简体中文](README_zh-Hans.md) · [繁體中文](README_zh-Hant.md) · [Français](README_fr.md) · [한국어](README_ko.md) · [Español](README_es.md) · [Italiano](README_it.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md)
+
 Capswitch Core is the open-source input, mode, HUD, and Caps Lock LED engine used by the official Capswitch app for macOS.
 
 It contains:
