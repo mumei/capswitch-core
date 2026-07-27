@@ -1,0 +1,30 @@
+# Capswitch Core
+
+Capswitch Core is the open-source input, mode, HUD, and Caps Lock LED engine used by the official Capswitch app for macOS.
+
+It contains:
+
+- Caps Lock input monitoring and multi-tap/hold recognition
+- Mode drivers for function keys, audio, appearance, sleep prevention, timers, and shortcuts
+- Physical Caps Lock LED patterns
+- HUD presentation and localization primitives
+- CoreAudio and HID integrations
+
+The official Capswitch distribution adds proprietary licensing, branded application UI, signed automatic updates, Apple Developer ID signing, notarization, and support. Those components are maintained separately.
+
+## Requirements
+
+- macOS 14 or later
+- Swift 6 toolchain
+- Xcode Command Line Tools
+
+## Build and test
+
+```sh
+swift build
+swift test
+```
+
+## License
+
+The source code in this repository is licensed under the MIT License. The Capswitch name and logos are not licensed for use by forks or derivative distributions; see [TRADEMARKS.md](TRADEMARKS.md).
