@@ -27,4 +27,4 @@ swift test
 
 ## License
 
-The source code in this repository is licensed under the MIT License. The Capswitch name and logos are not licensed for use by forks or derivative distributions; see [TRADEMARKS.md](TRADEMARKS.md).
+The source code in this repository is licensed under the Apache License 2.0. The Capswitch name and logos are not licensed for use by forks or derivative distributions; see [TRADEMARKS.md](TRADEMARKS.md).
