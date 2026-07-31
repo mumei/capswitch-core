@@ -126,7 +126,10 @@ final class AppSettings: ObservableObject {
     }
   }
 
-  init(defaults: UserDefaults = .standard) {
+  init(
+    defaults: UserDefaults = .standard,
+    preferredLanguages: [String] = Locale.preferredLanguages
+  ) {
     self.defaults = defaults
     defaults.register(defaults: [
       Key.hudEnabled: true,
@@ -146,13 +149,11 @@ final class AppSettings: ObservableObject {
       Key.shortcutMultiTap: "",
       Key.shortcutHold: "",
       Key.shortcutHoldBehavior: ShortcutHoldBehavior.once.rawValue,
-      Key.appLanguage: AppLanguage.japanese.rawValue,
     ])
     appLanguage =
       AppLanguage(
-        rawValue: defaults.string(forKey: Key.appLanguage)
-          ?? AppLanguage.japanese.rawValue
-      ) ?? .japanese
+        rawValue: defaults.string(forKey: Key.appLanguage) ?? ""
+      ) ?? AppLanguage.resolve(preferredLanguages: preferredLanguages)
     hudEnabled = defaults.bool(forKey: Key.hudEnabled)
     hudDuration = defaults.double(forKey: Key.hudDuration)
     hudPosition =

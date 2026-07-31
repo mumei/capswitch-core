@@ -15,6 +15,41 @@ enum AppLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
 
   var id: String { rawValue }
 
+  static func resolve(preferredLanguages: [String]) -> AppLanguage {
+    for identifier in preferredLanguages {
+      if let language = match(identifier: identifier) {
+        return language
+      }
+    }
+    return .english
+  }
+
+  private static func match(identifier: String) -> AppLanguage? {
+    let normalized = identifier
+      .replacingOccurrences(of: "_", with: "-")
+      .lowercased()
+
+    if normalized == "zh-hant"
+      || normalized.hasPrefix("zh-hant-")
+      || normalized == "zh-tw"
+      || normalized.hasPrefix("zh-tw-")
+      || normalized == "zh-hk"
+      || normalized.hasPrefix("zh-hk-")
+      || normalized == "zh-mo"
+      || normalized.hasPrefix("zh-mo-")
+    {
+      return .traditionalChinese
+    }
+    if normalized == "zh" || normalized.hasPrefix("zh-") {
+      return .simplifiedChinese
+    }
+
+    return allCases.first { language in
+      let code = language.rawValue.lowercased()
+      return normalized == code || normalized.hasPrefix("\(code)-")
+    }
+  }
+
   var nativeName: String {
     switch self {
     case .english: return "English"
@@ -41,7 +76,8 @@ enum L10n {
 
   static var language: AppLanguage {
     let rawValue = UserDefaults.standard.string(forKey: defaultsKey)
-    return AppLanguage(rawValue: rawValue ?? "") ?? .japanese
+    return AppLanguage(rawValue: rawValue ?? "")
+      ?? AppLanguage.resolve(preferredLanguages: Locale.preferredLanguages)
   }
 
   static func text(
