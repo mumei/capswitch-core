@@ -103,7 +103,9 @@ final class InputMonitor {
   }
 
   func start() throws {
-    stop()
+    guard stop() else {
+      throw CapswitchError.inputMonitorUnavailable
+    }
     let currentPermissionStatus = permissionStatus
     Self.logger.info(
       "Starting input monitor accessibility=\(currentPermissionStatus.accessibilityGranted)"
@@ -144,7 +146,8 @@ final class InputMonitor {
     }
   }
 
-  func stop() {
+  @discardableResult
+  func stop() -> Bool {
     pendingTapWorkItem?.cancel()
     pendingTapWorkItem = nil
     holdWorkItem?.cancel()
@@ -154,7 +157,6 @@ final class InputMonitor {
     tapRecognizer.reset()
     isCapsLockDown = false
     isHolding = false
-    capsLockRemapper.restore()
     if let eventTap {
       CGEvent.tapEnable(tap: eventTap, enable: false)
     }
@@ -163,6 +165,13 @@ final class InputMonitor {
     }
     runLoopSource = nil
     eventTap = nil
+    let restored = capsLockRemapper.restore()
+    if !restored {
+      Self.logger.error(
+        "Input monitor stopped, but Caps Lock mapping restoration failed"
+      )
+    }
+    return restored
   }
 
   func updateNativeCapsLockShortcut(_ shortcut: NativeCapsLockShortcut) {

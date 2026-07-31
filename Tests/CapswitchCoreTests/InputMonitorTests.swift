@@ -125,6 +125,63 @@ final class InputMonitorTests: XCTestCase {
     )
   }
 
+  func testRemapperRestoresOriginalCapsLockMappingWithoutChangingOthers() {
+    let otherMapping: CapsLockRemapper.Mapping = [
+      CapsLockRemapper.sourceKey: 0x7_0000_00E0,
+      CapsLockRemapper.destinationKey: 0x7_0000_00E3,
+    ]
+    let originalCapsMapping: CapsLockRemapper.Mapping = [
+      CapsLockRemapper.sourceKey: CapsLockRemapper.capsLockUsage,
+      CapsLockRemapper.destinationKey: 0x7_0000_00E0,
+    ]
+    let active = [
+      otherMapping,
+      [
+        CapsLockRemapper.sourceKey: CapsLockRemapper.capsLockUsage,
+        CapsLockRemapper.destinationKey: CapsLockRemapper.f18Usage,
+      ],
+    ]
+
+    XCTAssertEqual(
+      CapsLockRemapper.restoringCapsLockMappings(
+        in: active,
+        originalCapsLockMappings: [originalCapsMapping]
+      ),
+      [otherMapping, originalCapsMapping]
+    )
+  }
+
+  func testRemapperRemovesStaleCapswitchMappingWhenNoBackupExists() {
+    let stale: [CapsLockRemapper.Mapping] = [
+      [
+        CapsLockRemapper.sourceKey: CapsLockRemapper.capsLockUsage,
+        CapsLockRemapper.destinationKey: CapsLockRemapper.f18Usage,
+      ]
+    ]
+
+    XCTAssertTrue(
+      CapsLockRemapper.originalCapsLockMappings(in: stale).isEmpty
+    )
+    XCTAssertTrue(
+      CapsLockRemapper.restoringCapsLockMappings(
+        in: stale,
+        originalCapsLockMappings: []
+      ).isEmpty
+    )
+  }
+
+  func testRemapperPreservesCustomOriginalCapsLockMapping() {
+    let custom: CapsLockRemapper.Mapping = [
+      CapsLockRemapper.sourceKey: CapsLockRemapper.capsLockUsage,
+      CapsLockRemapper.destinationKey: 0x7_0000_00E0,
+    ]
+
+    XCTAssertEqual(
+      CapsLockRemapper.originalCapsLockMappings(in: [custom]),
+      [custom]
+    )
+  }
+
   func testAutomaticMicrophonePrefersControllableDefaultDevice() {
     let devices = [
       AudioInputDevice(
