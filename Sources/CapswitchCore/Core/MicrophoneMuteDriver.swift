@@ -22,56 +22,12 @@ struct MicrophoneMuteDriver: ModeDriver {
 
   func readState() throws -> ToggleState {
     let device = try deviceService.selectedDevice()
-    var address = AudioInputDeviceService.muteAddress
-    guard AudioObjectHasProperty(device, &address) else {
-      throw CapswitchError.microphoneMuteUnsupported
-    }
-
-    var muted: UInt32 = 0
-    var size = UInt32(MemoryLayout<UInt32>.size)
-    let status = AudioObjectGetPropertyData(
-      device,
-      &address,
-      0,
-      nil,
-      &size,
-      &muted
-    )
-    guard status == noErr else {
-      throw CapswitchError.audioOperationFailed(status)
-    }
-    return muted == 0 ? .a : .b
+    return try deviceService.isMuted(device) ? .b : .a
   }
 
   func apply(_ target: ToggleState) throws -> ToggleState {
     let device = try deviceService.selectedDevice()
-    var address = AudioInputDeviceService.muteAddress
-    guard AudioObjectHasProperty(device, &address) else {
-      throw CapswitchError.microphoneMuteUnsupported
-    }
-
-    var settable = DarwinBoolean(false)
-    let settableStatus = AudioObjectIsPropertySettable(
-      device,
-      &address,
-      &settable
-    )
-    guard settableStatus == noErr, settable.boolValue else {
-      throw CapswitchError.microphoneMuteUnsupported
-    }
-
-    var muted: UInt32 = target == .b ? 1 : 0
-    let status = AudioObjectSetPropertyData(
-      device,
-      &address,
-      0,
-      nil,
-      UInt32(MemoryLayout<UInt32>.size),
-      &muted
-    )
-    guard status == noErr else {
-      throw CapswitchError.audioOperationFailed(status)
-    }
+    try deviceService.setMuted(target == .b, on: device)
     return try readState()
   }
 

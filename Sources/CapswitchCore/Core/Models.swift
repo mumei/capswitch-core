@@ -298,13 +298,13 @@ enum AppRuntimeStatus: Equatable, Sendable {
   case running
   case runningDegraded(String)
   case paused
-  case stoppedPermission
+  case stoppedPermission(String)
   case stoppedLicense
   case stopped(String?)
 
   static func resolve(
     userPaused: Bool,
-    permissionReady: Bool,
+    missingPermissionTitle: String?,
     licensePermitsCapture: Bool,
     inputMonitorRunning: Bool,
     health: AppHealth
@@ -312,9 +312,21 @@ enum AppRuntimeStatus: Equatable, Sendable {
     guard !userPaused else {
       return .paused
     }
-    guard permissionReady else {
-      return .stoppedPermission
+    guard let missingPermissionTitle else {
+      return resolveWithPermissionsReady(
+        licensePermitsCapture: licensePermitsCapture,
+        inputMonitorRunning: inputMonitorRunning,
+        health: health
+      )
     }
+    return .stoppedPermission(missingPermissionTitle)
+  }
+
+  private static func resolveWithPermissionsReady(
+    licensePermitsCapture: Bool,
+    inputMonitorRunning: Bool,
+    health: AppHealth
+  ) -> AppRuntimeStatus {
     guard licensePermitsCapture else {
       return .stoppedLicense
     }
@@ -338,8 +350,11 @@ enum AppRuntimeStatus: Equatable, Sendable {
       return L10n.text("running_degraded")
     case .paused:
       return L10n.text("paused")
-    case .stoppedPermission:
-      return L10n.text("stopped_permission")
+    case .stoppedPermission(let permissionTitle):
+      return L10n.text(
+        "stopped_permission_named",
+        permissionTitle
+      )
     case .stoppedLicense:
       return L10n.text("stopped_license")
     case .stopped:
@@ -388,6 +403,21 @@ struct ToggleResult: Equatable, Sendable {
 struct InputPermissionStatus: Equatable, Sendable {
   let accessibilityGranted: Bool
 
+  static func requiresRestartAfterPermissionRemoval(
+    reportedStatus: Self,
+    effectiveStatus: Self
+  ) -> Bool {
+    reportedStatus.accessibilityGranted
+      && !effectiveStatus.accessibilityGranted
+  }
+
+  func invalidatedByMonitor(_ monitorRejectedAccess: Bool) -> Self {
+    Self(
+      accessibilityGranted:
+        accessibilityGranted && !monitorRejectedAccess
+    )
+  }
+
   var isReady: Bool {
     accessibilityGranted
   }
@@ -398,6 +428,7 @@ struct InputPermissionStatus: Equatable, Sendable {
 }
 
 enum CapswitchError: LocalizedError, Equatable {
+  case accessibilityPermissionUnavailable
   case inputMonitorUnavailable
   case fnReadFailed(Int32)
   case fnWriteFailed(Int32)
@@ -415,8 +446,10 @@ enum CapswitchError: LocalizedError, Equatable {
 
   var errorDescription: String? {
     switch self {
+    case .accessibilityPermissionUnavailable:
+      return "アクセシビリティの許可が必要です。"
     case .inputMonitorUnavailable:
-      return "Caps Lockを監視できません。アクセシビリティの許可を確認してください。"
+      return "Caps Lockを監視できません。"
     case .fnReadFailed(let code):
       return "Fn状態を読み取れませんでした（\(code)）。"
     case .fnWriteFailed(let code):

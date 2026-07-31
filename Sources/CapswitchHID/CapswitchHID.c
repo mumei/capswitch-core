@@ -85,6 +85,52 @@ int capswitch_fn_write(int value) {
     return result == kIOReturnSuccess ? CAPSWITCH_OK : (int)result;
 }
 
+int capswitch_caps_lock_read(int *value) {
+    if (value == NULL) {
+        return CAPSWITCH_INVALID_ARGUMENT;
+    }
+
+    io_connect_t connection = IO_OBJECT_NULL;
+    int open_result = with_hid_system(&connection);
+    if (open_result != CAPSWITCH_OK) {
+        return open_result;
+    }
+
+    bool current = false;
+    IOReturn result = IOHIDGetModifierLockState(
+        connection,
+        kIOHIDCapsLockState,
+        &current
+    );
+    IOServiceClose(connection);
+    if (result != kIOReturnSuccess) {
+        return (int)result;
+    }
+
+    *value = current ? 1 : 0;
+    return CAPSWITCH_OK;
+}
+
+int capswitch_caps_lock_write(int value) {
+    if (value != 0 && value != 1) {
+        return CAPSWITCH_INVALID_ARGUMENT;
+    }
+
+    io_connect_t connection = IO_OBJECT_NULL;
+    int open_result = with_hid_system(&connection);
+    if (open_result != CAPSWITCH_OK) {
+        return open_result;
+    }
+
+    IOReturn result = IOHIDSetModifierLockState(
+        connection,
+        kIOHIDCapsLockState,
+        value != 0
+    );
+    IOServiceClose(connection);
+    return result == kIOReturnSuccess ? CAPSWITCH_OK : (int)result;
+}
+
 static CFMutableDictionaryRef number_pair_dictionary(
     CFStringRef first_key,
     int first_value,

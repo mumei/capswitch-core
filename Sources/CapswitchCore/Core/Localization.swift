@@ -194,6 +194,28 @@ enum L10n {
       "Rileva Blocco Maiusc e cambia la modalità selezionata.",
       "Phát hiện Caps Lock và chuyển chế độ đã chọn.", "ตรวจจับ Caps Lock และสลับโหมดที่เลือก",
     ],
+    "restart_required": [
+      "Restart required", "再起動が必要", "Neustart erforderlich", "需要重新启动",
+      "Redémarrage requis", "재시작 필요", "Es necesario reiniciar", "Riavvio necessario",
+      "Cần khởi động lại", "ต้องเริ่มแอปใหม่",
+    ],
+    "restart_capswitch": [
+      "Restart Capswitch", "Capswitchを再起動", "Capswitch neu starten", "重新启动 Capswitch",
+      "Redémarrer Capswitch", "Capswitch 재시작", "Reiniciar Capswitch", "Riavvia Capswitch",
+      "Khởi động lại Capswitch", "เริ่ม Capswitch ใหม่",
+    ],
+    "accessibility_removed_restart_detail": [
+      "Accessibility permission was removed while Capswitch was running. Quit and reopen Capswitch before requesting permission again.",
+      "Capswitchの起動中にアクセシビリティ権限が削除されました。再度要求するにはCapswitchを終了して起動し直してください。",
+      "Die Bedienungshilfen-Berechtigung wurde entfernt, während Capswitch ausgeführt wurde. Beenden und öffnen Sie Capswitch erneut, bevor Sie die Berechtigung wieder anfordern.",
+      "Capswitch 运行期间辅助功能权限已被移除。再次请求权限前，请退出并重新打开 Capswitch。",
+      "L’autorisation d’accessibilité a été supprimée pendant l’exécution de Capswitch. Quittez et rouvrez Capswitch avant de la demander à nouveau.",
+      "Capswitch 실행 중 손쉬운 사용 권한이 삭제되었습니다. 권한을 다시 요청하기 전에 Capswitch를 종료한 후 다시 여세요.",
+      "El permiso de Accesibilidad se eliminó mientras Capswitch estaba abierto. Cierra y vuelve a abrir Capswitch antes de solicitarlo de nuevo.",
+      "L’autorizzazione Accessibilità è stata rimossa mentre Capswitch era in esecuzione. Chiudi e riapri Capswitch prima di richiederla di nuovo.",
+      "Quyền Trợ năng đã bị xóa khi Capswitch đang chạy. Hãy thoát và mở lại Capswitch trước khi yêu cầu lại quyền.",
+      "สิทธิ์การช่วยการเข้าถึงถูกลบขณะ Capswitch กำลังทำงาน โปรดออกและเปิด Capswitch ใหม่ก่อนขอสิทธิ์อีกครั้ง",
+    ],
     "not_allowed": [
       "Not allowed", "未許可", "Nicht erlaubt", "未允许", "Non autorisé", "허용 안 됨", "No permitido",
       "Non consentito", "Chưa cho phép", "ยังไม่อนุญาต",
@@ -498,6 +520,12 @@ enum L10n {
       "Stopped (permission required)", "停止中（アクセシビリティ未許可）", "Gestoppt (Berechtigung erforderlich)",
       "已停止（需要权限）", "Arrêté (autorisation requise)", "중지됨(권한 필요)", "Detenido (permiso necesario)",
       "Fermo (autorizzazione richiesta)", "Đã dừng (cần quyền)", "หยุดทำงาน (ต้องใช้สิทธิ์)",
+    ],
+    "stopped_permission_named": [
+      "Stopped (%@ not allowed)", "停止中（%@未許可）", "Gestoppt (%@ nicht erlaubt)",
+      "已停止（未允许%@）", "Arrêté (%@ non autorisé)", "중지됨(%@ 허용 안 됨)",
+      "Detenido (%@ no permitido)", "Fermo (%@ non consentito)",
+      "Đã dừng (%@ chưa được phép)", "หยุดทำงาน (ยังไม่อนุญาต %@)",
     ],
     "stopped_license": [
       "Stopped by license", "ライセンスのため停止", "Wegen Lizenz gestoppt", "因许可证而停止",

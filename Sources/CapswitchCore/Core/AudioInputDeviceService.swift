@@ -11,9 +11,14 @@ struct AudioInputDevice: Identifiable, Hashable, Sendable {
 final class AudioInputDeviceService: @unchecked Sendable {
   private let lock = NSLock()
   private var selectedDeviceID: AudioDeviceID
+  private let defaults: UserDefaults
 
-  init(selectedDeviceID: AudioDeviceID = kAudioObjectUnknown) {
+  init(
+    selectedDeviceID: AudioDeviceID = kAudioObjectUnknown,
+    defaults: UserDefaults = .standard
+  ) {
     self.selectedDeviceID = selectedDeviceID
+    self.defaults = defaults
   }
 
   func setSelectedDeviceID(_ id: AudioDeviceID) {
@@ -59,24 +64,98 @@ final class AudioInputDeviceService: @unchecked Sendable {
   }
 
   func supportsMute(_ device: AudioDeviceID) -> Bool {
-    var address = Self.muteAddress
-    guard AudioObjectHasProperty(device, &address) else {
-      return false
-    }
-    var settable = DarwinBoolean(false)
-    return AudioObjectIsPropertySettable(
-      device,
-      &address,
-      &settable
-    ) == noErr && settable.boolValue
+    !controlAddresses(
+      selector: kAudioDevicePropertyMute,
+      device: device
+    ).isEmpty
+      || !controlAddresses(
+        selector: kAudioDevicePropertyVolumeScalar,
+        device: device
+      ).isEmpty
   }
 
-  static var muteAddress: AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyMute,
-      mScope: kAudioDevicePropertyScopeInput,
-      mElement: kAudioObjectPropertyElementMain
+  func isMuted(_ device: AudioDeviceID) throws -> Bool {
+    let muteAddresses = controlAddresses(
+      selector: kAudioDevicePropertyMute,
+      device: device
     )
+    if !muteAddresses.isEmpty {
+      return try muteAddresses.allSatisfy {
+        try readUInt32(device: device, address: $0) != 0
+      }
+    }
+
+    let volumeAddresses = controlAddresses(
+      selector: kAudioDevicePropertyVolumeScalar,
+      device: device
+    )
+    guard !volumeAddresses.isEmpty else {
+      throw CapswitchError.microphoneMuteUnsupported
+    }
+    return try volumeAddresses.allSatisfy {
+      try readFloat32(device: device, address: $0) <= 0.001
+    }
+  }
+
+  func setMuted(
+    _ muted: Bool,
+    on device: AudioDeviceID
+  ) throws {
+    let muteAddresses = controlAddresses(
+      selector: kAudioDevicePropertyMute,
+      device: device
+    )
+    if !muteAddresses.isEmpty {
+      for address in muteAddresses {
+        try writeUInt32(
+          muted ? 1 : 0,
+          device: device,
+          address: address
+        )
+      }
+      return
+    }
+
+    let volumeAddresses = controlAddresses(
+      selector: kAudioDevicePropertyVolumeScalar,
+      device: device
+    )
+    guard !volumeAddresses.isEmpty else {
+      throw CapswitchError.microphoneMuteUnsupported
+    }
+
+    let key = "microphonePreviousVolume.\(device)"
+    if muted {
+      let currentVolumes = try volumeAddresses.map {
+        try readFloat32(device: device, address: $0)
+      }
+      if let previous = currentVolumes.max(), previous > 0.001 {
+        defaults.set(Double(previous), forKey: key)
+      }
+      for address in volumeAddresses {
+        try writeFloat32(0, device: device, address: address)
+      }
+    } else {
+      let stored = defaults.object(forKey: key) as? Double
+      let restored = Float32(
+        min(1, max(0.01, stored ?? 1))
+      )
+      for address in volumeAddresses {
+        try writeFloat32(
+          restored,
+          device: device,
+          address: address
+        )
+      }
+    }
+  }
+
+  static func preferredAutomaticDevice(
+    from devices: [AudioInputDevice]
+  ) -> AudioInputDevice? {
+    devices.first { $0.isDefault && $0.supportsMute }
+      ?? devices.first { $0.supportsMute }
+      ?? devices.first { $0.isDefault }
   }
 
   private func allDeviceIDs() -> [AudioDeviceID] {
@@ -177,5 +256,137 @@ final class AudioInputDeviceService: @unchecked Sendable {
       return kAudioObjectUnknown
     }
     return device
+  }
+
+  private func controlAddresses(
+    selector: AudioObjectPropertySelector,
+    device: AudioDeviceID
+  ) -> [AudioObjectPropertyAddress] {
+    let main = address(
+      selector: selector,
+      element: kAudioObjectPropertyElementMain
+    )
+    if isSettable(main, device: device) {
+      return [main]
+    }
+
+    return (1...32).compactMap { element in
+      let candidate = address(
+        selector: selector,
+        element: AudioObjectPropertyElement(element)
+      )
+      return isSettable(candidate, device: device)
+        ? candidate
+        : nil
+    }
+  }
+
+  private func address(
+    selector: AudioObjectPropertySelector,
+    element: AudioObjectPropertyElement
+  ) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(
+      mSelector: selector,
+      mScope: kAudioDevicePropertyScopeInput,
+      mElement: element
+    )
+  }
+
+  private func isSettable(
+    _ address: AudioObjectPropertyAddress,
+    device: AudioDeviceID
+  ) -> Bool {
+    var address = address
+    guard AudioObjectHasProperty(device, &address) else {
+      return false
+    }
+    var settable = DarwinBoolean(false)
+    return AudioObjectIsPropertySettable(
+      device,
+      &address,
+      &settable
+    ) == noErr && settable.boolValue
+  }
+
+  private func readUInt32(
+    device: AudioDeviceID,
+    address: AudioObjectPropertyAddress
+  ) throws -> UInt32 {
+    var address = address
+    var value: UInt32 = 0
+    var size = UInt32(MemoryLayout<UInt32>.size)
+    let status = AudioObjectGetPropertyData(
+      device,
+      &address,
+      0,
+      nil,
+      &size,
+      &value
+    )
+    guard status == noErr else {
+      throw CapswitchError.audioOperationFailed(status)
+    }
+    return value
+  }
+
+  private func readFloat32(
+    device: AudioDeviceID,
+    address: AudioObjectPropertyAddress
+  ) throws -> Float32 {
+    var address = address
+    var value: Float32 = 0
+    var size = UInt32(MemoryLayout<Float32>.size)
+    let status = AudioObjectGetPropertyData(
+      device,
+      &address,
+      0,
+      nil,
+      &size,
+      &value
+    )
+    guard status == noErr else {
+      throw CapswitchError.audioOperationFailed(status)
+    }
+    return value
+  }
+
+  private func writeUInt32(
+    _ value: UInt32,
+    device: AudioDeviceID,
+    address: AudioObjectPropertyAddress
+  ) throws {
+    var address = address
+    var value = value
+    let status = AudioObjectSetPropertyData(
+      device,
+      &address,
+      0,
+      nil,
+      UInt32(MemoryLayout<UInt32>.size),
+      &value
+    )
+    guard status == noErr else {
+      throw CapswitchError.audioOperationFailed(status)
+    }
+  }
+
+  private func writeFloat32(
+    _ value: Float32,
+    device: AudioDeviceID,
+    address: AudioObjectPropertyAddress
+  ) throws {
+    var address = address
+    var value = value
+    let status = AudioObjectSetPropertyData(
+      device,
+      &address,
+      0,
+      nil,
+      UInt32(MemoryLayout<Float32>.size),
+      &value
+    )
+    guard status == noErr else {
+      throw CapswitchError.audioOperationFailed(status)
+    }
   }
 }

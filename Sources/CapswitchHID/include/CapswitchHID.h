@@ -18,6 +18,9 @@ enum {
 int capswitch_fn_read(int *value);
 int capswitch_fn_write(int value);
 
+int capswitch_caps_lock_read(int *value);
+int capswitch_caps_lock_write(int value);
+
 int capswitch_led_device_count(void);
 int capswitch_led_device_at(
     int index,

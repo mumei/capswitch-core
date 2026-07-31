@@ -1,12 +1,16 @@
 import ApplicationServices
+import CapswitchHID
 import Foundation
+import OSLog
 
 final class InputMonitor {
   typealias Handler = @Sendable (CapsLockInputAction) -> Void
+  typealias NativeCapsLockStateReader = () -> Bool?
+  typealias NativeCapsLockStateWriter = (Bool) -> Bool
 
   private var eventTap: CFMachPort?
   private var runLoopSource: CFRunLoopSource?
-  private var rawCapsLockMonitor: RawCapsLockMonitor?
+  private let capsLockRemapper = CapsLockRemapper()
   private let handler: Handler
   private var pendingTapWorkItem: DispatchWorkItem?
   private var holdWorkItem: DispatchWorkItem?
@@ -17,7 +21,14 @@ final class InputMonitor {
   private var isHolding = false
   private let holdThreshold: TimeInterval
   private let holdRepeatInterval: TimeInterval
+  private let nativeCapsLockStateReader: NativeCapsLockStateReader
+  private let nativeCapsLockStateWriter: NativeCapsLockStateWriter
   private static let syntheticEventMarker: Int64 = 0x4350_5357
+  private static let remappedCapsLockKeyCode: Int64 = 79
+  private static let logger = Logger(
+    subsystem: "app.capswitch.Capswitch",
+    category: "InputMonitor"
+  )
 
   init(
     nativeCapsLockShortcut: NativeCapsLockShortcut = .disabled,
@@ -25,11 +36,17 @@ final class InputMonitor {
     allowsMultiTapModePress: Bool = false,
     holdThreshold: TimeInterval = 0.55,
     holdRepeatInterval: TimeInterval = 0.25,
+    nativeCapsLockStateReader: @escaping NativeCapsLockStateReader =
+      InputMonitor.readNativeCapsLockState,
+    nativeCapsLockStateWriter: @escaping NativeCapsLockStateWriter =
+      InputMonitor.writeNativeCapsLockState,
     handler: @escaping Handler
   ) {
     self.handler = handler
     self.holdThreshold = holdThreshold
     self.holdRepeatInterval = holdRepeatInterval
+    self.nativeCapsLockStateReader = nativeCapsLockStateReader
+    self.nativeCapsLockStateWriter = nativeCapsLockStateWriter
     usesHoldGestures = allowsMultiTapModePress
     tapRecognizer = CapsLockTapSequenceRecognizer(
       shortcut: nativeCapsLockShortcut,
@@ -39,18 +56,19 @@ final class InputMonitor {
   }
 
   var permissionStatus: InputPermissionStatus {
-    InputPermissionStatus(
-      accessibilityGranted: AXIsProcessTrusted()
-    )
+    InputPermissionStatus(accessibilityGranted: AXIsProcessTrusted())
   }
 
-  var inputMonitoringPermissionGranted: Bool {
-    RawCapsLockMonitor.permissionGranted
-  }
-
-  func requestInputMonitoringPermission() {
-    _ = RawCapsLockMonitor.requestPermission()
-    updateRawCapsLockMonitor()
+  var verifiedPermissionStatus: InputPermissionStatus {
+    let reportedStatus = permissionStatus
+    guard reportedStatus.accessibilityGranted else {
+      return reportedStatus
+    }
+    guard let probe = makeEventTap() else {
+      return InputPermissionStatus(accessibilityGranted: false)
+    }
+    CFMachPortInvalidate(probe)
+    return reportedStatus
   }
 
   var isRunning: Bool {
@@ -58,34 +76,46 @@ final class InputMonitor {
     return CGEvent.tapIsEnabled(tap: eventTap)
   }
 
-  func requestPermission() {
-    guard !permissionStatus.accessibilityGranted else { return }
+  @discardableResult
+  func requestPermission() -> Bool {
+    let reportedStatus = permissionStatus
+    let effectiveStatus = verifiedPermissionStatus
+    guard Self.shouldRequestAccessibilityPermission(
+      reportedStatus: reportedStatus,
+      effectiveStatus: effectiveStatus
+    ) else {
+      return false
+    }
     let options =
       [
         kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true
       ] as CFDictionary
     _ = AXIsProcessTrustedWithOptions(options)
+    return true
+  }
+
+  static func shouldRequestAccessibilityPermission(
+    reportedStatus: InputPermissionStatus,
+    effectiveStatus: InputPermissionStatus
+  ) -> Bool {
+    !reportedStatus.accessibilityGranted
+      || !effectiveStatus.accessibilityGranted
   }
 
   func start() throws {
     stop()
-    guard permissionStatus.isReady else {
-      throw CapswitchError.inputMonitorUnavailable
+    let currentPermissionStatus = permissionStatus
+    Self.logger.info(
+      "Starting input monitor accessibility=\(currentPermissionStatus.accessibilityGranted)"
+    )
+    guard currentPermissionStatus.isReady else {
+      Self.logger.error("Input monitor start rejected because permission is missing")
+      throw CapswitchError.accessibilityPermissionUnavailable
     }
 
-    let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
-    let info = Unmanaged.passUnretained(self).toOpaque()
-    guard
-      let tap = CGEvent.tapCreate(
-        tap: .cgSessionEventTap,
-        place: .headInsertEventTap,
-        options: .defaultTap,
-        eventsOfInterest: mask,
-        callback: InputMonitor.callback,
-        userInfo: info
-      )
-    else {
-      throw CapswitchError.inputMonitorUnavailable
+    guard let tap = makeEventTap() else {
+      Self.logger.error("CGEvent.tapCreate returned nil")
+      throw CapswitchError.accessibilityPermissionUnavailable
     }
 
     let source = CFMachPortCreateRunLoopSource(
@@ -97,7 +127,21 @@ final class InputMonitor {
     runLoopSource = source
     CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     CGEvent.tapEnable(tap: tap, enable: true)
-    updateRawCapsLockMonitor()
+    guard CGEvent.tapIsEnabled(tap: tap) else {
+      Self.logger.error("CGEvent tap remained disabled after enabling")
+      stop()
+      throw CapswitchError.accessibilityPermissionUnavailable
+    }
+    do {
+      try capsLockRemapper.apply()
+      Self.logger.info("Input monitor started")
+    } catch {
+      Self.logger.error(
+        "Caps Lock remap failed: \(error.localizedDescription, privacy: .public)"
+      )
+      stop()
+      throw error
+    }
   }
 
   func stop() {
@@ -110,8 +154,7 @@ final class InputMonitor {
     tapRecognizer.reset()
     isCapsLockDown = false
     isHolding = false
-    rawCapsLockMonitor?.stop()
-    rawCapsLockMonitor = nil
+    capsLockRemapper.restore()
     if let eventTap {
       CGEvent.tapEnable(tap: eventTap, enable: false)
     }
@@ -145,11 +188,13 @@ final class InputMonitor {
     isHolding = false
     usesHoldGestures = enabled
     tapRecognizer.updateAllowsMultiTapModePress(enabled)
-    updateRawCapsLockMonitor()
   }
 
   func postNativeCapsLockToggle() -> Bool? {
-    let targetEnabled = !nativeCapsLockIsEnabled
+    guard let currentEnabled = nativeCapsLockStateReader() else {
+      return nil
+    }
+    let targetEnabled = !currentEnabled
     guard postNativeCapsLock(enabled: targetEnabled) else {
       return nil
     }
@@ -158,49 +203,41 @@ final class InputMonitor {
 
   @discardableResult
   func postNativeCapsLock(enabled: Bool) -> Bool {
-    guard let source = CGEventSource(stateID: .combinedSessionState),
-      let event = CGEvent(
-        keyboardEventSource: source,
-        virtualKey: 57,
-        keyDown: enabled
-      )
-    else {
-      return false
-    }
-
-    event.type = .flagsChanged
-    event.flags = Self.nativeCapsLockFlags(
-      current: CGEventSource.flagsState(.combinedSessionState),
-      enabled: enabled
-    )
-    event.setIntegerValueField(
-      .eventSourceUserData,
-      value: Self.syntheticEventMarker
-    )
-    event.post(tap: .cghidEventTap)
-    return true
+    guard nativeCapsLockStateWriter(enabled) else { return false }
+    return nativeCapsLockStateReader() == enabled
   }
 
   var nativeCapsLockIsEnabled: Bool {
-    CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift)
+    nativeCapsLockStateReader()
+      ?? CGEventSource.flagsState(.combinedSessionState)
+        .contains(.maskAlphaShift)
   }
 
-  static func nativeCapsLockFlags(
-    current: CGEventFlags,
-    enabled: Bool
-  ) -> CGEventFlags {
-    var flags = current
-    if enabled {
-      flags.insert(.maskAlphaShift)
-    } else {
-      flags.remove(.maskAlphaShift)
+  private static func readNativeCapsLockState() -> Bool? {
+    var value: Int32 = 0
+    guard capswitch_caps_lock_read(&value) == CAPSWITCH_OK else {
+      return nil
     }
-    return flags
+    return value != 0
   }
 
-  private func handle(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+  private static func writeNativeCapsLockState(_ enabled: Bool) -> Bool {
+    capswitch_caps_lock_write(enabled ? 1 : 0) == CAPSWITCH_OK
+  }
+
+  private func handle(
+    type: CGEventType,
+    event: CGEvent
+  ) -> Unmanaged<CGEvent>? {
     let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-    guard keyCode == 57 else {
+    if keyCode == Self.remappedCapsLockKeyCode,
+      type == .keyDown || type == .keyUp
+    {
+      handleRemappedCapsLock(type: type, event: event)
+      return nil
+    }
+
+    guard keyCode == 57, type == .flagsChanged else {
       return Unmanaged.passUnretained(event)
     }
     if event.getIntegerValueField(.eventSourceUserData)
@@ -209,22 +246,46 @@ final class InputMonitor {
       return Unmanaged.passUnretained(event)
     }
 
-    guard usesHoldGestures else {
-      // 2状態モードはCaps Lock固有の安定したflagsChanged通知を
-      // そのまま1タップとして扱う。長押し用のdown/up推定を
-      // 混ぜると、解放通知のない機種で次の押下が失われる。
-      registerTap()
-      return nil
-    }
-
-    // 長押しはIOHIDの生down/upだけで判定する。利用できない場合は
-    // 音量が下がり続ける誤動作を避け、短押しへ安全に縮退する。
-    if rawCapsLockMonitor?.isRunning != true {
-      registerTap()
-    }
-
-    // Capswitchが有効な間はOS標準Caps Lockへイベントを流さない。
+    // Capswitchが明示的に生成した標準Caps Lockイベント以外は破棄する。
     return nil
+  }
+
+  private func makeEventTap() -> CFMachPort? {
+    let mask =
+      CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+      | CGEventMask(1 << CGEventType.keyDown.rawValue)
+      | CGEventMask(1 << CGEventType.keyUp.rawValue)
+    return CGEvent.tapCreate(
+      tap: .cgSessionEventTap,
+      place: .headInsertEventTap,
+      options: .defaultTap,
+      eventsOfInterest: mask,
+      callback: InputMonitor.callback,
+      userInfo: Unmanaged.passUnretained(self).toOpaque()
+    )
+  }
+
+  private func handleRemappedCapsLock(
+    type: CGEventType,
+    event: CGEvent
+  ) {
+    if type == .keyDown {
+      guard
+        event.getIntegerValueField(.keyboardEventAutorepeat) == 0
+      else {
+        return
+      }
+      if usesHoldGestures {
+        guard !isCapsLockDown else { return }
+        isCapsLockDown = true
+        scheduleHoldRecognition()
+      } else {
+        registerTap()
+      }
+    } else if usesHoldGestures, isCapsLockDown {
+      isCapsLockDown = false
+      finishPress()
+    }
   }
 
   private func registerTap() {
@@ -287,29 +348,6 @@ final class InputMonitor {
     }
   }
 
-  private func updateRawCapsLockMonitor() {
-    rawCapsLockMonitor?.stop()
-    rawCapsLockMonitor = nil
-    guard usesHoldGestures, eventTap != nil else { return }
-    let monitor = RawCapsLockMonitor { [weak self] isDown in
-      DispatchQueue.main.async { [weak self] in
-        self?.handleRawCapsLock(isDown: isDown)
-      }
-    }
-    guard monitor.start() else { return }
-    rawCapsLockMonitor = monitor
-  }
-
-  private func handleRawCapsLock(isDown: Bool) {
-    if isDown, !isCapsLockDown {
-      isCapsLockDown = true
-      scheduleHoldRecognition()
-    } else if !isDown, isCapsLockDown {
-      isCapsLockDown = false
-      finishPress()
-    }
-  }
-
   private func schedulePendingTapFlush(sequenceID: UInt64) {
     let workItem = DispatchWorkItem { [weak self] in
       guard let self else { return }
@@ -348,6 +386,6 @@ final class InputMonitor {
       }
       return Unmanaged.passUnretained(event)
     }
-    return monitor.handle(event)
+    return monitor.handle(type: type, event: event)
   }
 }
